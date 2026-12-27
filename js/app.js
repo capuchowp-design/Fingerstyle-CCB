@@ -91,7 +91,7 @@
   }
   function drawScoreAndChords() {
     const arr = st.arr, sc = st.sc; const host = $('#scoreHost'); const wrap = $('#scoreWrap'); const W = Math.max(380, wrap.clientWidth - 2);
-    const sp = Math.max(5.6, Math.min(9, W / 112)); const tabOnly = $('#notationMode').value === 'tab';
+    const sp = Math.max(5.6, Math.min(9, W / 112)); const tabOnly = true; // só letra + tablatura, sem notas da partitura
     const r = DH.render.render(sc, arr, { W, sp, tabOnly, lyrics: $('#lyrics').value === 'on' });
     host.innerHTML = r.svg; st.lay = r; st.prevCol = -1; st.prevSys = -1; st.onEls = []; st.sp = sp;
     const ls = r.systems[r.systems.length - 1]; host.style.paddingBottom = Math.max(0, wrap.clientHeight - (ls.bottom - ls.top) - 24) + 'px';
@@ -122,7 +122,62 @@
       st.onEls.forEach(e => e.classList.remove('on')); st.onEls = [...document.querySelectorAll('.c' + c.mi + '_' + c.i)]; st.onEls.forEach(e => e.classList.add('on'));
       if (c.sys !== st.prevSys || force) { st.prevSys = c.sys; const wrap = $('#scoreWrap'); const want = Math.max(0, sy.top - 1.2 * sp); if (Math.abs(wrap.scrollTop - want) > 2) wrap.scrollTop = want; }
     }
-    fb.update(tw, dt || .016, player.spb);
+    fb.update(tw, dt || .016, player.spb); drawStripScreen();
+  }
+
+  /* ---------- faixa contínua: só LETRA + TABLATURA, branco no preto ----------
+     Sem partitura e sem trocar de linha: as notas andam da direita para a
+     esquerda acompanhando a música; o que passou some à esquerda. */
+  function drawStrip(g, x0, y0, W, H) {
+    g.save(); g.beginPath(); g.rect(x0, y0, W, H); g.clip();
+    g.fillStyle = '#000'; g.fillRect(x0, y0, W, H);
+    const beat = player.beat, pxB = Math.max(52, W / 9); // pixels por tempo
+    const headX = x0 + W * 0.32;                          // linha do "agora"
+    const X = tl => headX + (tl - beat) * pxB;
+    const tabTop = y0 + H * 0.20, gap = H * 0.095, tabBot = tabTop + gap * 5;
+    // linhas da tablatura (brancas)
+    g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.4;
+    for (let i = 0; i < 6; i++) { g.beginPath(); g.moveTo(x0, tabTop + i * gap); g.lineTo(x0 + W, tabTop + i * gap); g.stroke(); }
+    g.fillStyle = '#fff'; g.font = '800 ' + Math.round(H * .13) + 'px system-ui,sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.fillText('T', x0 + 6, tabTop + gap * 1.5); g.fillText('A', x0 + 6, tabTop + gap * 2.7); g.fillText('B', x0 + 6, tabTop + gap * 3.9);
+    if (st.arr) {
+      // acordes (expandidos pelas repetições)
+      g.font = '800 ' + Math.round(H * .12) + 'px system-ui,sans-serif'; g.fillStyle = '#f7dca7';
+      for (const e of player.entries) for (const c of st.arr.chords || []) {
+        if (c.m !== e.mi) continue; const x = X(e.tl0 + (c.t - st.sc.measures[e.mi].start));
+        if (x > x0 - 60 && x < x0 + W + 20) g.fillText(c.name, x, y0 + H * .09);
+      }
+      // notas da tablatura + letra, na linha do tempo da reprodução
+      const fs = Math.max(15, Math.round(H * .14));
+      for (const ev of player.events) {
+        const x = X(ev.tl); if (x < x0 - 40 || x > x0 + W + 40) continue;
+        const n = ev.n, y = tabTop + n.s * gap, now = Math.abs(ev.tl - beat) < 0.26;
+        if (now) { g.fillStyle = '#c9a96b'; g.beginPath(); g.arc(x, y, fs * .72, 0, 7); g.fill(); }
+        g.fillStyle = '#000'; const tw = String(n.f).length > 1 ? fs * 1.25 : fs * .85;
+        g.fillRect(x - tw / 2, y - gap * .52, tw, gap * 1.04);
+        g.fillStyle = now ? '#ffe9b0' : '#fff'; g.font = '800 ' + fs + 'px system-ui,sans-serif'; g.textAlign = 'center';
+        g.fillText(String(n.f), x, y + 1);
+        const ly = n.lyr || (n.lyrs && n.lyrs['1']);
+        if (ly && ly.text) { g.fillStyle = now ? '#ffe9b0' : '#fff'; g.font = '600 ' + Math.round(H * .13) + 'px Georgia,serif'; g.fillText(ly.text + ((ly.syl === 'begin' || ly.syl === 'middle') ? '-' : ''), x, tabBot + H * .17); }
+      }
+      // barras de compasso
+      g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 1.2;
+      for (const e of player.entries) { const x = X(e.tl0); if (x > x0 && x < x0 + W) { g.beginPath(); g.moveTo(x, tabTop); g.lineTo(x, tabBot); g.stroke(); } }
+    }
+    // linha do agora + esmaecer as bordas (some à esquerda, chega da direita)
+    g.strokeStyle = '#c9a96b'; g.lineWidth = 3; g.beginPath(); g.moveTo(headX, y0 + 4); g.lineTo(headX, y0 + H - 4); g.stroke();
+    const fadeL = g.createLinearGradient(x0, 0, x0 + W * .16, 0); fadeL.addColorStop(0, 'rgba(0,0,0,1)'); fadeL.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = fadeL; g.fillRect(x0, y0, W * .16, H);
+    const fadeR = g.createLinearGradient(x0 + W * .88, 0, x0 + W, 0); fadeR.addColorStop(0, 'rgba(0,0,0,0)'); fadeR.addColorStop(1, 'rgba(0,0,0,.85)');
+    g.fillStyle = fadeR; g.fillRect(x0 + W * .88, y0, W * .12, H);
+    g.restore();
+  }
+  function drawStripScreen() {
+    const cv = $('#tabStrip'); if (!cv || !cv.clientWidth) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    drawStrip(cv.getContext('2d'), 0, 0, w, h);
   }
   fb.draw = (function (orig) { return function (n) { if ($('#leftHand').value === 'off') { const keep = this.fing.map(f => f.a); this.fing.forEach(f => f.a = 0); orig.call(this, n); this.fing.forEach((f, i) => f.a = keep[i]); } else orig.call(this, n); }; })(fb.draw);
 
@@ -232,6 +287,7 @@
     g.save(); g.beginPath(); g.rect(18, rec.top, W - 36, rec.nh); g.clip(); g.fillStyle = '#0a0a09'; g.fillRect(18, rec.top, W - 36, rec.nh);
     try { g.drawImage(fbC, 18, rec.top, W - 36, rec.nh); } catch (e) { }
     g.restore(); g.strokeStyle = '#514735'; g.lineWidth = 2; g.strokeRect(18, rec.top, W - 36, rec.nh);
+    drawStrip(g, 18, rec.top + rec.nh + 10, W - 36, rec.stripH - 14); g.strokeRect(18, rec.top + rec.nh + 10, W - 36, rec.stripH - 14);
     // progresso + tempo
     const py = Hh - 64, pw = W - 72, pr = player.total ? Math.max(0, Math.min(1, player.beat / player.total)) : 0;
     g.fillStyle = '#3a352a'; g.fillRect(36, py, pw, 8); g.fillStyle = '#c9a96b'; g.fillRect(36, py, Math.max(8, pw * pr), 8);
@@ -250,10 +306,10 @@
     pause(); player.seek(0); fb.reset(); frame(true);
     const fbC = $('#fretboard'); const W = 720;
     const nh = Math.max(200, Math.round(W * (fbC.clientHeight || 300) / (fbC.clientWidth || 720) / 2) * 2);
-    const top = 180, bar = 90;
-    recC.width = W; recC.height = Math.round((top + nh + bar) / 2) * 2;
+    const top = 180, bar = 90, stripH = 210;
+    recC.width = W; recC.height = Math.round((top + nh + stripH + bar) / 2) * 2;
     const mime = pickMime();
-    rec = { mime, chunks: [], t0: performance.now(), ending: false, stopping: false, nh, top, raf: 0, tail: 0, mr: null };
+    rec = { mime, chunks: [], t0: performance.now(), ending: false, stopping: false, nh, top, stripH, raf: 0, tail: 0, mr: null };
     try {
       const parts = [...recC.captureStream(30).getVideoTracks(), ...player.rec.stream.getAudioTracks()];
       const opts = { videoBitsPerSecond: 3500000, audioBitsPerSecond: 128000 }; if (mime) opts.mimeType = mime;
@@ -356,7 +412,7 @@
   fb.last = 0;
 
   // restaura preferências
-  ['mode', 'guitar', 'capoSel', 'notationMode', 'lyrics'].forEach(id => { if (prefs[id]) $('#' + id).value = prefs[id]; });
+  ['mode', 'guitar', 'capoSel', 'lyrics'].forEach(id => { if (prefs[id]) $('#' + id).value = prefs[id]; });
   applyCam(prefs.camMode === 'follow' ? 'left' : (prefs.camMode || (window.innerWidth < 700 ? 'left' : 'full')), false);
   window.__dh = { st, player, fb, openHymn, rebuild };
   loadCatalog().then(() => openHymn(prefs.last || 1));

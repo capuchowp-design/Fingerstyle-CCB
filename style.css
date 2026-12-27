@@ -42,3 +42,9 @@ button,select,input{font:inherit}button{background:var(--panel2);border:1px soli
 html,body{height:auto;min-height:100%;overflow-y:auto;overscroll-behavior-y:auto;-webkit-overflow-scrolling:touch}body{touch-action:pan-y}.dialog{touch-action:pan-y;-webkit-overflow-scrolling:touch}.hymnlist{max-height:60vh;overflow-y:auto;-webkit-overflow-scrolling:touch}
 
 .recrow{display:flex;gap:8px;flex-wrap:wrap}.recrow button{flex:1;min-width:110px}#recordBtn.recording{border-color:#e5484d;color:#ff8a8d}
+
+.neck{display:flex;flex-direction:column;height:clamp(430px,60vw,700px);background:#000}
+.neck #fretboard{flex:1 1 auto;min-height:0;height:auto}
+#tabStrip{flex:0 0 clamp(132px,22vw,190px);width:100%;background:#000;border-top:1px solid #514735;display:block}
+@media(max-width:520px){.neck{height:560px}.neck.both{height:640px}#tabStrip{flex-basis:150px}}
+.stage.present .neck{aspect-ratio:auto;height:calc(100dvh - 66px);max-height:calc(100dvh - 66px)}

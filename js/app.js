@@ -14,9 +14,21 @@
   const KEYNAMES = { major: ['Dó', 'Réb', 'Ré', 'Mib', 'Mi', 'Fá', 'Fá♯', 'Sol', 'Láb', 'Lá', 'Sib', 'Si'], minor: ['Dó', 'Dó♯', 'Ré', 'Mib', 'Mi', 'Fá', 'Fá♯', 'Sol', 'Sol♯', 'Lá', 'Sib', 'Si'] };
 
   /* ---------- carregamento ---------- */
+  /* No Android os hinos vêm direto dos assets pela ponte nativa (readAssetBase64),
+     sem fetch e sem service worker: SW antigo em cache não consegue mais quebrar a biblioteca. */
+  const nativeBridge = () => (window.AndroidApp && AndroidApp.readAssetBase64) ? AndroidApp : ((window.AndroidBridge && AndroidBridge.readAssetBase64) ? AndroidBridge : null);
+  const saveBridge = () => (window.AndroidBridge && AndroidBridge.beginSave) ? AndroidBridge : ((window.AndroidApp && AndroidApp.beginSave) ? AndroidApp : null);
+  function b64ToBuf(b64) { const bin = atob(String(b64)); const buf = new ArrayBuffer(bin.length); const u = new Uint8Array(buf); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return buf; }
+  async function readAsset(path) {
+    const br = nativeBridge();
+    if (br) { const b64 = br.readAssetBase64(path); if (b64) return b64ToBuf(b64); throw new Error('arquivo não encontrado no aplicativo (' + path + ')'); }
+    const r = await fetch(path); if (!r.ok) throw new Error('arquivo não encontrado (' + path + ')'); return r.arrayBuffer();
+  }
+  const fallbackCatalog = () => Array.from({ length: 480 }, (_, i) => ({ n: i + 1, file: String(i + 1).padStart(3, '0') + '.mxl', title: 'Hino ' + (i + 1), author: '' }));
   async function loadCatalog() {
-    try { const r = await fetch('hinos/index.json'); st.catalog = await r.json(); } catch (e) { st.catalog = Array.from({ length: 480 }, (_, i) => ({ n: i + 1, file: String(i + 1).padStart(3, '0') + '.mxl', title: 'Hino ' + (i + 1), author: '' })); }
-    renderCatalog('');
+    try { const buf = await readAsset('hinos/index.json'); const cat = JSON.parse(new TextDecoder('utf-8').decode(buf)); st.catalog = (Array.isArray(cat) && cat.length) ? cat : fallbackCatalog(); }
+    catch (e) { console.warn('Catálogo:', e); st.catalog = fallbackCatalog(); }
+    renderCatalog(($('#hymnSearch') && $('#hymnSearch').value.trim()) || '');
   }
   function renderCatalog(q) {
     const el = $('#hymnList'); el.innerHTML = ''; const nq = norm(q); const frag = document.createDocumentFragment();
@@ -30,7 +42,7 @@
   async function openHymn(n) {
     const h = st.catalog.find(x => x.n === n) || { n, file: String(n).padStart(3, '0') + '.mxl', title: 'Hino ' + n };
     status('Carregando hino ' + n + '…');
-    try { const r = await fetch('hinos/' + h.file); if (!r.ok) throw new Error('arquivo não encontrado (' + h.file + ')'); const buf = await r.arrayBuffer(); loadScore(buf, { n, title: h.title, author: h.author }); prefs.last = n; savePrefs(); }
+    try { const buf = await readAsset('hinos/' + h.file); loadScore(buf, { n, title: h.title, author: h.author }); prefs.last = n; savePrefs(); }
     catch (e) { status('Não foi possível abrir o hino: ' + e.message); }
   }
   function loadScore(buf, meta) {
@@ -96,7 +108,7 @@
   /* ---------- reprodução / animação ---------- */
   function play() { if (!st.arr) return; player.setVolume(Number($('#volume').value) / 100); player.play(); $('#playBtn').textContent = 'Ⅱ'; setFsPlay('Ⅱ'); loop(); }
   function pause() { if (player.playing) player.pause(); $('#playBtn').textContent = '▶'; setFsPlay('▶'); cancelAnimationFrame(st.raf); }
-  player.onEnd = () => { $('#playBtn').textContent = '▶'; setFsPlay('▶'); frame(true); };
+  player.onEnd = () => { $('#playBtn').textContent = '▶'; setFsPlay('▶'); frame(true); if (rec && !rec.ending) { rec.ending = true; rec.tail = setTimeout(() => stopRec(false), 1500); } };
   function loop() { cancelAnimationFrame(st.raf); const t = performance.now(); const dt = Math.min(.1, (t - st.lastFrame) / 1000 || .016); st.lastFrame = t; frame(false, dt); if (player.playing) st.raf = requestAnimationFrame(loop); }
   function frame(force, dt) {
     if (!st.arr) return; const beat = player.beat; const tw = player.writtenT(beat);
@@ -150,7 +162,7 @@
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.querySelector('.stage.present')) setPresent(null, false); });
   document.querySelectorAll('.fsPlay').forEach(b => b.onclick = () => $('#playBtn').click());
   document.querySelectorAll('.fsProg').forEach(b => b.oninput = e => { player.seek(player.total * Number(e.target.value) / 1000); fb.reset(); fb.idx = 0; frame(true); });
-  $('#openHymns').onclick = () => { $('#hymnModal').classList.add('show'); setTimeout(() => $('#hymnSearch').focus(), 50); };
+  $('#openHymns').onclick = () => { if (!st.catalog.length) st.catalog = fallbackCatalog(); renderCatalog($('#hymnSearch').value.trim()); $('#hymnModal').classList.add('show'); setTimeout(() => $('#hymnSearch').focus(), 50); };
   $('#hymnSearch').oninput = e => renderCatalog(e.target.value.trim());
   $('#settingsBtn').onclick = () => $('#options').classList.toggle('open');
   $('#uploadBtn').onclick = () => $('#fileIn').click();
@@ -185,19 +197,161 @@
   $('#wavModal').addEventListener('click', e => { if (e.target.id === 'wavModal') { $('#wavAudio').pause(); } });
   document.querySelectorAll('[data-close="wavModal"]').forEach(x => x.addEventListener('click', () => $('#wavAudio').pause()));
   let deferred = null; window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; });
-  $('#installBtn').onclick = async () => { if (deferred) { deferred.prompt(); await deferred.userChoice; deferred = null; } else alert('Use o menu do navegador “Instalar aplicativo” ou “Adicionar à tela inicial”.'); };
-  let mr = null, chunks = [];
-  $('#recordBtn').onclick = async () => {
-    if (mr && mr.state === 'recording') { mr.stop(); return; }
-    if (!window.MediaRecorder) { alert('Gravação não suportada neste navegador.'); return; }
-    player.init(); try {
-      let stream = player.rec.stream; if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) { try { const ds = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false }); stream = new MediaStream([...ds.getVideoTracks(), ...player.rec.stream.getAudioTracks()]); } catch (e) { stream = player.rec.stream; } }
-      mr = new MediaRecorder(stream); chunks = []; mr.ondataavailable = e => e.data.size && chunks.push(e.data);
-      mr.onstop = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(chunks, { type: mr.mimeType })); a.download = 'digitahinos-gravacao.' + (mr.mimeType.includes('video') ? 'webm' : 'webm'); a.click(); $('#recordBtn').textContent = '● Gravar'; };
-      mr.start(); $('#recordBtn').textContent = '■ Encerrar';
-    } catch (e) { alert('Não foi possível gravar: ' + e.message); }
-  };
-  $('#offlineBtn').onclick = async () => { const b = $('#offlineBtn'); b.disabled = true; let ok = 0; for (const h of st.catalog) { try { const r = await fetch('hinos/' + h.file); if (r.ok) ok++; } catch (e) { } if (ok % 10 === 0) $('#offlineMsg').textContent = ok + ' / ' + st.catalog.length; } $('#offlineMsg').textContent = ok + ' de ' + st.catalog.length + ' hinos salvos para uso offline.'; b.disabled = false; };
+  const installBtnEl = $('#installBtn'); if (installBtnEl) installBtnEl.onclick = async () => { if (deferred) { deferred.prompt(); await deferred.userChoice; deferred = null; } else alert('Use o menu do navegador “Instalar aplicativo” ou “Adicionar à tela inicial”.'); };
+  /* ---------- gravação de vídeo (igual ao Hinário Fingerstyle) ----------
+     Clicar em Gravar começa sozinho do início: vídeo do canvas composto
+     (título + braço do violão + progresso/tempo) + áudio do player (player.rec).
+     Para no botão ou no fim do hino; depois abre a folha com prévia, Salvar e Compartilhar. */
+  let rec = null, recBlob = null, recUrl = null, recExt = 'mp4';
+  const recC = document.createElement('canvas');
+  function pickMime() {
+    const c = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    for (const m of c) { try { if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m; } catch (e) { } }
+    return '';
+  }
+  const recMsg = t => { const el = $('#recMsg'); if (el) el.textContent = t || ''; };
+  function updateRecUi() { const b = $('#recordBtn'); if (b) { b.textContent = rec ? '■ Parar gravação' : '● Gravar'; b.classList.toggle('recording', !!rec); } }
+  function drawRec() {
+    if (!rec) return; const g = recC.getContext('2d'), W = recC.width, Hh = recC.height;
+    g.fillStyle = '#10100e'; g.fillRect(0, 0, W, Hh);
+    const grd = g.createRadialGradient(W / 2, 0, 0, W / 2, 0, 700); grd.addColorStop(0, '#24221d'); grd.addColorStop(1, 'rgba(16,16,14,0)'); g.fillStyle = grd; g.fillRect(0, 0, W, Hh);
+    g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+    const nm = st.cur && st.cur.n ? String(st.cur.n).padStart(3, '0') : '♫';
+    g.fillStyle = '#c9a96b'; g.font = '700 44px system-ui,sans-serif'; g.fillText(nm, 36, 74);
+    const nw = g.measureText(nm).width; g.fillStyle = '#f0e7d3'; g.font = '600 34px system-ui,sans-serif';
+    let title = (st.cur && st.cur.title) || 'Fingerstyle CCB'; const maxT = W - 72 - nw - 24;
+    while (g.measureText(title).width > maxT && title.length > 4) title = title.slice(0, -2);
+    if (title !== ((st.cur && st.cur.title) || '')) title = title.trim() + '…';
+    g.fillText(title, 36 + nw + 24, 74);
+    g.fillStyle = '#b9ad96'; g.font = '500 24px system-ui,sans-serif';
+    const sub = [st.cur && st.cur.author, $('#keyBadge').textContent, $('#capoBadge').textContent].filter(Boolean).join('  ·  ');
+    g.fillText(sub, 36, 118);
+    g.fillStyle = '#c9a96b'; g.font = '600 24px system-ui,sans-serif'; g.fillText('Fingerstyle CCB', 36, 156);
+    // braço do violão
+    const fbC = $('#fretboard');
+    g.save(); g.beginPath(); g.rect(18, rec.top, W - 36, rec.nh); g.clip(); g.fillStyle = '#0a0a09'; g.fillRect(18, rec.top, W - 36, rec.nh);
+    try { g.drawImage(fbC, 18, rec.top, W - 36, rec.nh); } catch (e) { }
+    g.restore(); g.strokeStyle = '#514735'; g.lineWidth = 2; g.strokeRect(18, rec.top, W - 36, rec.nh);
+    // progresso + tempo
+    const py = Hh - 64, pw = W - 72, pr = player.total ? Math.max(0, Math.min(1, player.beat / player.total)) : 0;
+    g.fillStyle = '#3a352a'; g.fillRect(36, py, pw, 8); g.fillStyle = '#c9a96b'; g.fillRect(36, py, Math.max(8, pw * pr), 8);
+    g.fillStyle = '#b9ad96'; g.font = '500 24px system-ui,sans-serif';
+    g.fillText(fmt(player.beat * player.spb) + ' / ' + fmt(player.total * player.spb), 36, Hh - 22);
+    g.textAlign = 'right'; g.fillStyle = '#e5484d'; g.beginPath(); g.arc(W - 150, Hh - 30, 9, 0, 7); g.fill();
+    g.fillStyle = '#f0e7d3'; g.fillText(fmt((performance.now() - rec.t0) / 1000), W - 36, Hh - 22); g.textAlign = 'left';
+  }
+  function recLoop() { if (!rec) return; drawRec(); rec.raf = requestAnimationFrame(recLoop); }
+  function startRec() {
+    if (rec) { stopRec(true); return; }
+    if (!st.arr || st.busy) { status('Abra um hino antes de gravar.'); return; }
+    if (!window.MediaRecorder || !recC.captureStream) { status('Este aparelho/navegador não consegue gravar vídeo.'); return; }
+    player.init();
+    if (!player.rec) { status('Áudio ainda não está pronto para gravar. Toque em ▶ uma vez e tente de novo.'); return; }
+    pause(); player.seek(0); fb.reset(); frame(true);
+    const fbC = $('#fretboard'); const W = 720;
+    const nh = Math.max(200, Math.round(W * (fbC.clientHeight || 300) / (fbC.clientWidth || 720) / 2) * 2);
+    const top = 180, bar = 90;
+    recC.width = W; recC.height = Math.round((top + nh + bar) / 2) * 2;
+    const mime = pickMime();
+    rec = { mime, chunks: [], t0: performance.now(), ending: false, stopping: false, nh, top, raf: 0, tail: 0, mr: null };
+    try {
+      const parts = [...recC.captureStream(30).getVideoTracks(), ...player.rec.stream.getAudioTracks()];
+      const opts = { videoBitsPerSecond: 3500000, audioBitsPerSecond: 128000 }; if (mime) opts.mimeType = mime;
+      rec.mr = new MediaRecorder(new MediaStream(parts), opts);
+    } catch (e) { rec = null; status('Não foi possível iniciar a gravação neste aparelho: ' + e.message); return; }
+    const r = rec;
+    r.mr.ondataavailable = e => { if (e.data && e.data.size) r.chunks.push(e.data); };
+    r.mr.onstop = () => finishRec(r);
+    drawRec(); recLoop();
+    try { r.mr.start(500); } catch (e) { cancelAnimationFrame(r.raf); rec = null; status('Não foi possível iniciar a gravação: ' + e.message); return; }
+    r.t0 = performance.now();
+    updateRecUi(); status('Gravando do início… toque em ■ Parar gravação para encerrar, ou deixe o hino terminar.');
+    play();
+  }
+  function stopRec(manual) {
+    if (!rec || rec.stopping) return; rec.stopping = true; clearTimeout(rec.tail);
+    if (manual) pause();
+    try { rec.mr.stop(); } catch (e) { finishRec(rec); }
+  }
+  async function fixMp4Duration(blob, sec) {
+    try {
+      const buf = new Uint8Array(await blob.arrayBuffer());
+      const dv = new DataView(buf.buffer);
+      const typeAt = o => String.fromCharCode(buf[o], buf[o + 1], buf[o + 2], buf[o + 3]); let movieTs = 1000; for (let i = 0; i + 24 < buf.length; i++) { if (typeAt(i + 4) === 'mvhd') { movieTs = buf[i + 8] === 0 ? dv.getUint32(i + 20) : dv.getUint32(i + 28); break; } }
+      function walk(start, end) {
+        let o = start;
+        while (o + 8 <= end) {
+          let size = dv.getUint32(o); const type = typeAt(o + 4);
+          if (size === 1) size = Number(dv.getBigUint64(o + 8)); else if (size === 0) size = end - o;
+          if (size < 8 || o + size > end + 8) break;
+          if (type === 'mvhd' || type === 'mdhd') {
+            const v = buf[o + 8];
+            if (v === 0) { const ts = dv.getUint32(o + 20); if (ts) dv.setUint32(o + 24, Math.round(sec * ts)); }
+            else { const ts = dv.getUint32(o + 28); if (ts) dv.setBigUint64(o + 32, BigInt(Math.round(sec * ts))); }
+          } else if (type === 'tkhd') {
+            const v = buf[o + 8];
+            if (v === 0) dv.setUint32(o + 28, Math.round(sec * movieTs)); else dv.setBigUint64(o + 36, BigInt(Math.round(sec * movieTs)));
+          } else if (['moov', 'trak', 'mdia'].includes(type)) {
+            walk(o + 8, o + size);
+          }
+          o += size;
+        }
+      }
+      walk(0, buf.length);
+      return new Blob([buf], { type: blob.type });
+    } catch (e) { return blob; }
+  }
+  async function finishRec(r) {
+    if (rec !== r) return; rec = null; cancelAnimationFrame(r.raf); updateRecUi();
+    pause(); player.seek(0); fb.reset(); frame(true);
+    const type = ((r.mr && r.mr.mimeType) || r.mime || 'video/webm').split(';')[0];
+    let blob = new Blob(r.chunks, { type }); const durSec = (performance.now() - r.t0) / 1000;
+    if (type.indexOf('mp4') >= 0) blob = await fixMp4Duration(blob, durSec);
+    if (!blob.size) { status('A gravação saiu vazia. Tente de novo.'); return; }
+    recExt = type.indexOf('mp4') >= 0 ? 'mp4' : 'webm'; recBlob = blob;
+    if (recUrl) URL.revokeObjectURL(recUrl); recUrl = URL.createObjectURL(blob);
+    const v = $('#recVid'); if (v) v.src = recUrl;
+    const sec = Math.round(durSec);
+    $('#recInfo').textContent = (st.cur && st.cur.n ? 'Hino ' + String(st.cur.n).padStart(3, '0') + ' · ' : '') + fmt(sec) + ' · ' + (blob.size / 1048576).toFixed(1) + ' MB · ' + recExt.toUpperCase();
+    recMsg(saveBridge() ? 'Toque em Salvar para guardar na galeria, em Filmes/Fingerstyle CCB.' : '');
+    let canShare = false;
+    try { canShare = !!(navigator.canShare && navigator.canShare({ files: [new File([blob], 'x.' + recExt, { type })] })); } catch (e) { }
+    const sh = $('#recShare'); if (sh) sh.hidden = !canShare;
+    $('#recModal').classList.add('show'); status('Gravação pronta.');
+  }
+  const recFileName = () => 'hino-' + String((st.cur && st.cur.n) || 0).padStart(3, '0') + '-fingerstyle.' + recExt;
+  async function saveVideo() {
+    if (!recBlob) return;
+    const name = recFileName(); const br = saveBridge();
+    if (br) {
+      try {
+        recMsg('Salvando na galeria…');
+        let r = String(br.beginSave(name, recBlob.type || 'video/mp4'));
+        if (r.indexOf('ok') !== 0) throw new Error(r);
+        const CH = 393216; // múltiplo de 3 para base64 sem preenchimento no meio
+        for (let o = 0; o < recBlob.size; o += CH) {
+          const buf = new Uint8Array(await recBlob.slice(o, o + CH).arrayBuffer()); let bin = '';
+          for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
+          r = String(br.appendSave(btoa(bin))); if (r.indexOf('ok') !== 0) throw new Error(r);
+        }
+        r = String(br.endSave());
+        recMsg(r.indexOf('ok') === 0 ? 'Vídeo salvo na galeria, em Filmes/Fingerstyle CCB.' : 'Não foi possível salvar o vídeo.');
+      } catch (e) { try { br.abortSave(); } catch (_) { } recMsg('Não foi possível salvar o vídeo neste aparelho.'); }
+      return;
+    }
+    const a = document.createElement('a'); a.href = recUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    recMsg('Download iniciado. Procure em Downloads ou Arquivos. Se não aparecer, use Compartilhar.');
+  }
+  async function shareVideo() {
+    if (!recBlob) return;
+    try { await navigator.share({ files: [new File([recBlob], recFileName(), { type: recBlob.type })], title: 'Hino ' + ((st.cur && st.cur.n) || '') + ' no violão' }); }
+    catch (e) { if (e && e.name !== 'AbortError') recMsg('Não foi possível compartilhar. Use Salvar.'); }
+  }
+  $('#recordBtn').onclick = () => startRec();
+  const recSaveEl = $('#recSave'); if (recSaveEl) recSaveEl.onclick = saveVideo;
+  const recShareEl = $('#recShare'); if (recShareEl) recShareEl.onclick = shareVideo;
+  const recModalEl = $('#recModal'); if (recModalEl) recModalEl.addEventListener('click', e => { if (e.target.id === 'recModal') { const v = $('#recVid'); if (v) v.pause(); } });
+  $('#offlineBtn').onclick = async () => { if (nativeBridge()) { $('#offlineMsg').textContent = 'Os 480 hinos já estão dentro do aplicativo, sem precisar de internet.'; return; } const b = $('#offlineBtn'); b.disabled = true; let ok = 0; for (const h of st.catalog) { try { const r = await fetch('hinos/' + h.file); if (r.ok) ok++; } catch (e) { } if (ok % 10 === 0) $('#offlineMsg').textContent = ok + ' / ' + st.catalog.length; } $('#offlineMsg').textContent = ok + ' de ' + st.catalog.length + ' hinos salvos para uso offline.'; b.disabled = false; };
   let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { fb.resize(); if (st.arr) { drawScoreAndChords(); frame(true); } }, 200); });
   fb.last = 0;
 
@@ -207,5 +361,8 @@
   window.__dh = { st, player, fb, openHymn, rebuild };
   loadCatalog().then(() => openHymn(prefs.last || 1));
   if ('serviceWorker' in navigator && location.protocol !== 'file:' && location.hostname !== 'app.local' && !window.AndroidApp) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(console.warn));
-  if ('serviceWorker' in navigator && (location.hostname === 'app.local' || window.AndroidApp)) navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});
+  if (location.hostname === 'app.local' || window.AndroidApp || window.AndroidBridge) {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => { });
+    if (window.caches && caches.keys) caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(() => { });
+  }
 })();

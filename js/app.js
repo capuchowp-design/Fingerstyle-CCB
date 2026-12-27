@@ -157,7 +157,7 @@
   $('#fileIn').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { loadScore(await f.arrayBuffer(), { title: f.name.replace(/\.(mxl|musicxml|xml)$/i, ''), user: true }); } catch (err) { status('Não foi possível ler o arquivo: ' + err.message); } e.target.value = ''; };
   $('#pdfBtn').onclick = () => window.print();
   document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => $('#' + b.dataset.close).classList.remove('show'));
-  $('#pixBtn').onclick = () => { $('#pixKey').textContent = PIX_KEY; $('#pixModal').classList.add('show'); }; $('#copyPix').onclick = () => navigator.clipboard && navigator.clipboard.writeText(PIX_KEY);
+  if(window.AndroidApp||location.hostname==='app.local'){const pb=$('#pixBtn');if(pb)pb.remove();const ib=$('#installBtn');if(ib)ib.remove();const pm=$('#pixModal');if(pm)pm.remove();}else $('#pixBtn').onclick = () => { $('#pixKey').textContent = PIX_KEY; $('#pixModal').classList.add('show'); }; const cp=$('#copyPix');if(cp)cp.onclick = () => navigator.clipboard && navigator.clipboard.writeText(PIX_KEY);
   /* ---------- exportar áudio (.wav) ---------- */
   let wavUrl = null;
   $('#wavBtn').onclick = async () => {

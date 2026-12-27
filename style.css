@@ -38,3 +38,5 @@ button,select,input{font:inherit}button{background:var(--panel2);border:1px soli
 .stagehead{flex-wrap:wrap}.stagehead h3{flex:1 1 220px}.camSel{background:#111;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px;margin-bottom:6px;max-width:100%}
 .fsbar .camSel{margin:0;max-width:30vw;padding:8px 6px}
 @media(max-width:520px){.neck.both{height:440px}}
+
+html,body{height:auto;min-height:100%;overflow-y:auto;overscroll-behavior-y:auto;-webkit-overflow-scrolling:touch}body{touch-action:pan-y}.dialog{touch-action:pan-y;-webkit-overflow-scrolling:touch}.hymnlist{max-height:60vh;overflow-y:auto;-webkit-overflow-scrolling:touch}

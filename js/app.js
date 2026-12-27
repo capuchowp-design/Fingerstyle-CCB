@@ -206,5 +206,6 @@
   applyCam(prefs.camMode === 'follow' ? 'left' : (prefs.camMode || (window.innerWidth < 700 ? 'left' : 'full')), false);
   window.__dh = { st, player, fb, openHymn, rebuild };
   loadCatalog().then(() => openHymn(prefs.last || 1));
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(console.warn));
+  if ('serviceWorker' in navigator && location.protocol !== 'file:' && location.hostname !== 'app.local' && !window.AndroidApp) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(console.warn));
+  if ('serviceWorker' in navigator && (location.hostname === 'app.local' || window.AndroidApp)) navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});
 })();

@@ -48,6 +48,9 @@
     /** modos: full (inteiro), right (mão direita), left (mão esquerda), both (as duas mãos, tela dividida) */
     setCamMode(m) { m = m === 'follow' ? 'left' : m; this.camMode = ['full', 'right', 'left', 'both'].includes(m) ? m : 'full'; this.cams = null; }
     setNotes(notes, opts) { this.notes = notes.slice().sort((a, b) => a.t - b.t); this.type = opts.type; this.capo = opts.capo || 0; this.idx = 0;
+      // maior casa (absoluta, com capo) que o hino usa: o braço e a câmera
+      // da mão esquerda enquadram até ela, para nenhuma nota ficar cortada
+      this.maxFret = Math.max(this.capo + 5, ...this.notes.map(n => this.capo + (n.f || 0)));
       this.rhN = [[], [], [], []]; this.notes.forEach(n => this.rhN[n.s >= 3 ? 0 : n.s === 2 ? 1 : n.s === 1 ? 2 : 3].push(n)); this.reset(); }
     reset() { this.fing.forEach(f => { f.a = 0; f.on = false; f.px = null; }); this.str.forEach(s => { s.amp = 0; }); this.ob.forEach(o => { o.a = 0; }); this.rh.forEach(r => { r.pulse = 0; }); this.reg = null; this.cams = null; this.rh.forEach(r => { r.y = null; }); }
     pluck(s, t, vel) {
@@ -67,8 +70,12 @@
     target(v) {
       const full = this.fullCam(v.w, v.h); if (v.k === 'full') return full; const a = ANG * .5;
       if (v.k === 'right') { const vw = v.two ? 240 : 340; return { cx: -(v.two ? 582 : 566), cy: -2, s: clamp(v.w / vw, full.s, 5.2), a }; }
-      const reg = this.reg || { lo: 1, hi: 5 }; const dLo = D(Math.max(0, reg.lo - 1.3)), dHi = D(reg.hi + .9);
-      const minVW = v.w < 350 ? 175 : v.w < 600 ? 225 : 400; const vw = Math.max(minVW, (dHi - dLo) * 1.3 + 70);
+      // mão esquerda: enquadra SEMPRE do capotraste/pestana até a maior casa
+      // usada no hino (maxFret), com folga — nota em casa 6, 7 ou mais nunca
+      // fica fora do quadro, nem na tela nem na gravação (mesmo canvas)
+      const hi = Math.max(this.maxFret || 5, this.capo + 5);
+      const dLo = D(Math.max(0, this.capo - .8)), dHi = D(hi + 1.1);
+      const vw = (dHi - dLo) * 1.12 + 46;
       return { cx: -(dLo + dHi) / 2, cy: -2, s: clamp(v.w / vw, full.s, 5.2), a };
     }
     update(now, dt, spb) {
@@ -128,15 +135,15 @@
       const hh = t => 31 + 6 * Math.min(1, t / 150);
       x.beginPath(); x.moveTo(0, -hh(0)); x.lineTo(158, -hh(158)); x.bezierCurveTo(182, -hh(170), 196, -22, 196, 0); x.bezierCurveTo(196, 22, 182, hh(170), 158, hh(158)); x.lineTo(0, hh(0)); x.closePath();
       const hg = x.createLinearGradient(0, -40, 0, 40); hg.addColorStop(0, '#1c1b18'); hg.addColorStop(1, '#0d0d0c'); x.fillStyle = hg; x.fill(); x.lineWidth = 2.2; x.strokeStyle = GOLD; x.stroke();
-      // braço (madeira) e espelho
-      const L = 462; x.beginPath(); x.moveTo(0, -fbh(0) - 2); for (let d = 0; d <= L; d += 20) x.lineTo(-d, -fbh(d) - 2); for (let d = L; d >= 0; d -= 20) x.lineTo(-d, fbh(d) + 2); x.closePath(); x.fillStyle = '#12110f'; x.fill();
+      // braço (madeira) e espelho — até além da maior casa usada no hino
+      const L = Math.max(462, D((this.maxFret || 5) + 2) + 12); x.beginPath(); x.moveTo(0, -fbh(0) - 2); for (let d = 0; d <= L; d += 20) x.lineTo(-d, -fbh(d) - 2); for (let d = L; d >= 0; d -= 20) x.lineTo(-d, fbh(d) + 2); x.closePath(); x.fillStyle = '#12110f'; x.fill();
       x.beginPath(); x.moveTo(0, -fbh(0)); for (let d = 0; d <= L; d += 20) x.lineTo(-d, -fbh(d)); for (let d = L; d >= 0; d -= 20) x.lineTo(-d, fbh(d)); x.closePath(); x.fillStyle = '#070706'; x.fill();
       x.lineWidth = 1.5; x.strokeStyle = GOLD; x.stroke();
       // marcadores
       x.fillStyle = 'rgba(232,218,178,.85)';
-      for (const m of [3, 5, 7, 9, 12, 15, 17, 19]) { const cd = (D(m - 1) + D(m)) / 2; (m === 12 ? [-8, 8] : [0]).forEach(o => { x.beginPath(); x.arc(-cd, o * (1 + cd / SL * .3), 3.3, 0, 7); x.fill(); }); }
+      for (const m of [3, 5, 7, 9, 12, 15, 17, 19, 21, 24]) { if (m > (this.maxFret || 5) + 2) continue; const cd = (D(m - 1) + D(m)) / 2; (m === 12 || m === 24 ? [-8, 8] : [0]).forEach(o => { x.beginPath(); x.arc(-cd, o * (1 + cd / SL * .3), 3.3, 0, 7); x.fill(); }); }
       // trastes e pestana
-      for (let n = 1; n <= 20; n++) { const d = D(n); x.fillStyle = 'rgba(0,0,0,.5)'; x.fillRect(-d - .5, -fbh(d), 2.4, 2 * fbh(d)); x.fillStyle = 'rgba(239,230,204,.82)'; x.fillRect(-d - 1, -fbh(d), 1.6, 2 * fbh(d)); }
+      for (let n = 1; n <= Math.max(20, (this.maxFret || 5) + 2); n++) { const d = D(n); x.fillStyle = 'rgba(0,0,0,.5)'; x.fillRect(-d - .5, -fbh(d), 2.4, 2 * fbh(d)); x.fillStyle = 'rgba(239,230,204,.82)'; x.fillRect(-d - 1, -fbh(d), 1.6, 2 * fbh(d)); }
       x.fillStyle = '#efe6cc'; x.fillRect(-1.2, -fbh(0) - 1, 3.4, 2 * fbh(0) + 2);
       // tarraxas
       const col = [[5, 0], [4, 1], [3, 2], [2, 2], [1, 1], [0, 0]];
@@ -160,7 +167,7 @@
       this.drawBody(x, s); this.drawNeck(x, s);
       // números das casas (relativos ao capotraste, como na "casa" da legenda)
       x.font = `600 ${(12 / s).toFixed(2)}px system-ui,sans-serif`; x.textAlign = 'center'; x.fillStyle = 'rgba(216,193,140,.9)';
-      for (let n = capo + 1; n <= 19; n++) { const cd = (D(n - 1) + D(n)) / 2; const gap = (D(n) - D(n - 1)) * s; const step = Math.max(1, Math.ceil(17 / gap)); if ((n - capo) % step) continue; x.fillText(String(n - capo), -cd, fbh(cd) + 15 / s + 1); }
+      for (let n = capo + 1; n <= Math.max(capo + 5, this.maxFret || 5); n++) { const cd = (D(n - 1) + D(n)) / 2; const gap = (D(n) - D(n - 1)) * s; const step = Math.max(1, Math.ceil(17 / gap)); if ((n - capo) % step) continue; x.fillText(String(n - capo), -cd, fbh(cd) + 15 / s + 1); }
       // cordas
       const px = v => v / s; const base = [1.5, 1.8, 2.2, 2.7, 3.2, 3.7].map(w => w * (nylon ? 1 : .9)); const wk = .8 + .2 * clamp(s / 1.2, .5, 1.8);
       for (let si = 0; si < 6; si++) {
